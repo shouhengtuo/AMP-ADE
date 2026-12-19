@@ -10,6 +10,21 @@ The loop alternates diffusion with an island-model evolutionary algorithm, so th
 
 > Research code accompanying an ongoing study. Interfaces and defaults may still change.
 
+## Paper
+
+**An Agent-Driven Diffusion-Evolutionary Framework for Multi-objective Design of Antimicrobial Peptides**
+
+- Venue: Engineering Applications of Artificial Intelligence (EAAI)
+- Status: Submitted
+- Date: December 2026
+
+**DualFlow-AMP: De Novo Design of Antimicrobial Peptides via Dual-Guided Flow Matching on Protein Latent Space**
+
+- Authors: 刘俊, 拓守恒
+- DOI: [10.1007/s12539-026-00906-8](https://doi.org/10.1007/s12539-026-00906-8)
+
+<img src="EA.png" alt="AMP-ADE framework overview" width="600">
+
 ## Highlights
 
 | Component | What it does |
@@ -17,20 +32,21 @@ The loop alternates diffusion with an island-model evolutionary algorithm, so th
 | Agent semantic filter | LLM pass-gate + 0–100 quality score; catches unnatural motifs that numeric filters miss |
 | Reference-guided diffusion | each generation's Pareto elite conditions the next diffusion batch |
 | Island model | multiple sub-populations with culling, crossover and stagnation-triggered exploration |
-| Constraint chain | hard physicochemical bounds → normalized edit distance → semantic review |
 | Reproducibility | per-generation checkpoints (model, RNG, data order), atomic writes, resume from any run |
 
 ## Repository layout
 
 ```
 AMP-ADE/
-├── evolutionary-algorithm/    
-├── Diffusion/                  
-├── Agent/                      
-├── ToxinCLF/ HemoCLF/              
-├── scripts/                    
-├── experiments/                                
-└── docs/                       
+├── Agent/                    LLM design assistant and pipeline orchestration
+├── Diffusion/                conditional diffusion model (inference)
+├── evolution/                fixed-island evolutionary algorithm
+├── HemoCLF/                  hemolysis classifier
+├── ToxinCLF/                 toxicity classifier
+└── Data/
+    ├── AMP/AMP.fasta         diffusion training sequences (CD-HIT 80%)
+    ├── Hemo/                 hemolysis classifier data
+    └── Toxic/                toxicity classifier data
 ```
 
 ## Installation
@@ -51,23 +67,23 @@ pip install torch transformers streamlit langchain-core langchain-openai \
 ```
 
 Requirements: CUDA-capable GPU (diffusion sampling and ESM2 inference), ≥ 8 GB VRAM.
-Model checkpoints go under `Diffusion/checkpoints/` (distributed separately; see Releases).
+Model checkpoints are not included and should be placed under each module's
+`checkpoints/` directory.
 
 ## Quick start
 
 ```bash
 conda activate AMP-ADE
 
-# 1) smoke test: unconditional sampling, 4 sequences
-python analysis/generation/generate_uncond_damp.py \
-    --out-dir /tmp/ampade_smoke --n 4 --batch-size 4 --seed 42
+# 1) diffusion smoke test (requires DAMP checkpoints)
+python Diffusion/test_generate.py -n 4 -s 20
 
 # 2) one evolutionary run (20 generations, population 100)
-python evolutionary-algorithm-v2/main.py -o runs/demo \
+python evolution/main.py -o runs/demo \
     --pop-size 100 --generations 20 --device cuda --seed 42
 
-# 3) same run with the LLM semantic filter (requires API.key)
-python evolutionary-algorithm-v2/main.py -o runs/demo_agent \
+# 3) same run with the LLM semantic filter (requires API.key and prompt file)
+python evolution/main.py -o runs/demo_agent \
     --pop-size 100 --generations 20 --device cuda --seed 42 \
     --user-intent "low toxicity, low hemolysis, natural-looking helical AMPs"
 
@@ -75,14 +91,11 @@ python evolutionary-algorithm-v2/main.py -o runs/demo_agent \
 cd Agent && streamlit run app.py     # http://localhost:7861
 ```
 
-`run.sh` bundles the full paper configuration (weights, CFG schedule, nED schedule, agent prompt)
-and launches it detached; edit the interpreter path at the top before using it elsewhere.
-
 Resume an interrupted run:
 
 ```bash
-python evolutionary-algorithm-v2/main.py -o <run_dir> --resume        # from checkpoints/state.pkl
-python evolutionary-algorithm-v2/main.py -o <run_dir> --auto-resume   # resume if a checkpoint exists
+python evolution/main.py -o <run_dir> --resume        # from checkpoints/state.pkl
+python evolution/main.py -o <run_dir> --auto-resume   # resume if a checkpoint exists
 ```
 
 The LLM filter is enabled by `--user-intent "<description>"` and needs a DeepSeek key in `API.key` at the
@@ -93,24 +106,15 @@ batch is passed through and logged rather than aborting the run.
 
 ```
 <run_dir>/
-├── gen_000/ ... gen_NNN/   per-generation candidates (csv / fasta) and scores
-├── final/solutions.csv     final sequences with ToxinCLF / HemoCLF / AMPLiT scores
-├── final/solutions.fasta   same sequences, scores in the headers
+├── results/
+│   ├── generations.csv     per-generation summary
+│   └── trace.json          per-generation island details
+├── artifacts/run/final/
+│   ├── solutions.csv       final sequences with ToxinCLF / HemoCLF / Activity scores
+│   └── solutions.fasta     same sequences, scores in the headers
 ├── checkpoints/state.pkl   resumable state (model, RNG, data order)
-├── logs/                   per-generation log, agent feedback, stdout
-└── evolution_plots.png     fitness / objective trends
+└── logs/                   run log, stdout, agent feedback
 ```
-
-## Evaluation protocol
-
-Internal surrogates drive the search:
-
-| Objective | Source | Direction |
-|---|---|---|
-| toxicity | ToxinCLF P(toxic) | lower is better |
-| hemolysis | HemoCLF P(hemolytic) | lower is better |
-| activity | AMPLiT P(AMP) | higher is better |
-
 
 ## Reproducibility
 
@@ -123,7 +127,9 @@ recorded alongside the logs.
 ## Notes
 
 - Some external predictor paths are absolute and must be adjusted for your machine
-  (see `ea2/evaluator.py` and the `Diffusion` module).
+  (see `evolution/ea2/evaluator.py` and the `Diffusion` module).
+- LLM prompts are not included; provide them via `AMP_ADE_PROMPT_DIR` (Agent) and
+  `EA2_AGENT_PROMPT_FILE` (EA semantic filter).
 - `API.key`, model checkpoints and experiment outputs are not meant to be committed.
 
 ## Citation
@@ -132,9 +138,9 @@ If you use this code, please cite:
 
 ```bibtex
 @article{ampade,
-  title   = {AMP-ADE: Agent-driven diffusion-evolutionary design of antimicrobial peptides},
+  title   = {An Agent-Driven Diffusion-Evolutionary Framework for Multi-objective Design of Antimicrobial Peptides},
   author  = {TODO},
-  journal = {TODO},
-  year    = {TODO}
+  journal = {Engineering Applications of Artificial Intelligence},
+  year    = {2026}
 }
 ```
